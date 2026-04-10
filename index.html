@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QR Code 掃描記錄</title>
+  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: Arial, "Noto Sans TC", sans-serif;
+      background: #f5f7fb;
+      color: #222;
+    }
+
+    .container {
+      max-width: 760px;
+      margin: 0 auto;
+      background: #fff;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 28px;
+    }
+
+    .desc {
+      color: #666;
+      line-height: 1.7;
+      margin-bottom: 16px;
+    }
+
+    #reader {
+      width: 100%;
+      border: 1px solid #ddd;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #fafafa;
+      min-height: 320px;
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 12px 18px;
+      font-size: 15px;
+      cursor: pointer;
+    }
+
+    .primary {
+      background: #1a73e8;
+      color: white;
+    }
+
+    .secondary {
+      background: #e9eef6;
+      color: #1f2937;
+    }
+
+    .danger {
+      background: #ef4444;
+      color: white;
+    }
+
+    .card {
+      margin-top: 20px;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      padding: 16px;
+      background: #fafafa;
+    }
+
+    .card h2 {
+      margin-top: 0;
+      font-size: 18px;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 110px;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid #cfd6df;
+      resize: vertical;
+      margin-top: 8px;
+      font-size: 14px;
+    }
+
+    #status {
+      margin-top: 16px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: #eef4ff;
+      color: #174ea6;
+      line-height: 1.6;
+      word-break: break-word;
+    }
+
+    #status.error {
+      background: #fdecec;
+      color: #b3261e;
+    }
+
+    #status.success {
+      background: #e9f7ef;
+      color: #0b8043;
+    }
+
+    .last-result {
+      margin-top: 12px;
+      color: #444;
+      font-size: 14px;
+      line-height: 1.6;
+      word-break: break-word;
+    }
+
+    .small {
+      margin-top: 8px;
+      color: #777;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .loading {
+      opacity: 0.7;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>QR Code 掃描記錄</h1>
+    <div class="desc">
+      用手機或電腦鏡頭掃描 QR Code，掃到後會自動送到 Vercel API，
+      再由 Vercel API 轉送到你的 Apps Script，最後寫進 Google Sheet。
+    </div>
+
+    <div id="reader"></div>
+
+    <div class="btn-group">
+      <button class="primary" onclick="startScanner()">開始掃描</button>
+      <button class="secondary" onclick="stopScanner()">停止掃描</button>
+      <button class="danger" onclick="resetState()">清空狀態</button>
+    </div>
+
+    <div id="status">頁面已載入，請按「開始掃描」</div>
+    <div id="lastResult" class="last-result"></div>
+    <div class="small">
+      第一次使用時，瀏覽器會要求相機權限。html5-qrcode 是支援 HTML5 環境掃碼的前端函式庫。:contentReference[oaicite:2]{index=2}
+    </div>
+
+    <div class="card">
+      <h2>手動輸入備援</h2>
+      <div class="small">
+        如果某台設備鏡頭權限怪怪的，也可以直接貼入網址或 QR Code 內容。
+      </div>
+      <textarea id="manualText" placeholder="請輸入網址或 QR Code 內容"></textarea>
+      <div class="btn-group">
+        <button class="primary" onclick="saveManual()">手動存入</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let html5QrCode = null;
+    let scanning = false;
+    let processing = false;
+    let lastScanText = "";
+    let lastScanTime = 0;
+
+    function setStatus(message, type = "info") {
+      const el = document.getElementById("status");
+      el.textContent = message;
+      el.className = "";
+
+      if (type === "error") {
+        el.classList.add("error");
+      } else if (type === "success") {
+        el.classList.add("success");
+      }
+    }
+
+    function setLastResult(message = "") {
+      document.getElementById("lastResult").textContent = message;
+    }
+
+    function setBusy(isBusy) {
+      document.body.classList.toggle("loading", isBusy);
+    }
+
+    async function startScanner() {
+      if (scanning) {
+        setStatus("掃描器已經啟動。");
+        return;
+      }
+
+      try {
+        setStatus("正在啟動鏡頭...");
+        setBusy(true);
+
+        if (!html5QrCode) {
+          html5QrCode = new Html5Qrcode("reader");
+        }
+
+        const cameras = await Html5Qrcode.getCameras();
+        if (!cameras || cameras.length === 0) {
+          throw new Error("找不到可用鏡頭");
+        }
+
+        const preferredCamera =
+          cameras.find(cam => /back|rear|environment/gi.test(cam.label)) || cameras[0];
+
+        await html5QrCode.start(
+          { deviceId: { exact: preferredCamera.id } },
+          {
+            fps: 10,
+            qrbox: { width: 250, height: 250 },
+            rememberLastUsedCamera: true,
+            aspectRatio: 1.7778
+          },
+          onScanSuccess,
+          () => {}
+        );
+
+        scanning = true;
+        setStatus("鏡頭已啟動，請對準 QR Code。");
+      } catch (error) {
+        setStatus("無法啟動鏡頭：" + (error.message || error), "error");
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    async function stopScanner() {
+      if (!html5QrCode || !scanning) {
+        setStatus("掃描器尚未啟動。");
+        return;
+      }
+
+      try {
+        setBusy(true);
+        await html5QrCode.stop();
+        await html5QrCode.clear();
+        html5QrCode = null;
+        scanning = false;
+        setStatus("已停止掃描。");
+      } catch (error) {
+        setStatus("停止掃描失敗：" + (error.message || error), "error");
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    function resetState() {
+      processing = false;
+      lastScanText = "";
+      lastScanTime = 0;
+      document.getElementById("manualText").value = "";
+      setLastResult("");
+      setStatus("狀態已清空。");
+    }
+
+    async function sendToServer(text) {
+      const response = await fetch("/api/save-qr", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          rawText: text,
+          userAgent: navigator.userAgent
+        })
+      });
+
+      let data;
+      try {
+        data = await response.json();
+      } catch (e) {
+        throw new Error("伺服器回傳不是 JSON");
+      }
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "寫入失敗");
+      }
+
+      return data;
+    }
+
+    async function onScanSuccess(decodedText) {
+      const now = Date.now();
+
+      if (processing) return;
+      if (decodedText === lastScanText && now - lastScanTime < 3000) return;
+
+      processing = true;
+      lastScanText = decodedText;
+      lastScanTime = now;
+
+      try {
+        setStatus("已掃描到資料，正在寫入 Google Sheet...");
+        const data = await sendToServer(decodedText);
+
+        if (data.url) {
+          setStatus("寫入成功，網址：" + data.url, "success");
+          setLastResult("最近一次成功掃描：" + data.url);
+        } else {
+          setStatus("寫入成功，但這筆不是網址：" + data.rawText, "success");
+          setLastResult("最近一次成功掃描：" + data.rawText);
+        }
+      } catch (error) {
+        setStatus("寫入失敗：" + (error.message || error), "error");
+      } finally {
+        processing = false;
+      }
+    }
+
+    async function saveManual() {
+      const text = document.getElementById("manualText").value.trim();
+
+      if (!text) {
+        setStatus("請先輸入內容。", "error");
+        return;
+      }
+
+      try {
+        setStatus("正在手動寫入 Google Sheet...");
+        const data = await sendToServer(text);
+
+        document.getElementById("manualText").value = "";
+
+        if (data.url) {
+          setStatus("手動寫入成功，網址：" + data.url, "success");
+          setLastResult("最近一次成功手動輸入：" + data.url);
+        } else {
+          setStatus("手動寫入成功，但這筆不是網址：" + data.rawText, "success");
+          setLastResult("最近一次成功手動輸入：" + data.rawText);
+        }
+      } catch (error) {
+        setStatus("手動寫入失敗：" + (error.message || error), "error");
+      }
+    }
+  </script>
+</body>
+</html>
